@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Заказы на карте (OpenStreetMap)</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body { height: 100%; margin: 0; }
+    #map { height: 100%; }
+    #info {
+      position: absolute; top: 10px; right: 10px; z-index: 1000;
+      background: white; padding: 8px 12px; border-radius: 6px;
+      font-family: sans-serif; font-size: 13px; max-width: 300px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.3);
+    }
+    .order-popup { font-family: sans-serif; font-size: 13px; line-height: 1.45; }
+    .order-popup b { font-size: 14px; }
+    .legend { margin-top: 6px; font-size: 12px; }
+    .legend span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+  </style>
+</head>
+<body>
+<div id="info">
+  Загрузка станций… <span id="progress">0/0</span>
+  <div class="legend">
+    <div><span style="background:#d9534f"></span>car</div>
+    <div><span style="background:#5cb85c"></span>walk</div>
+    <div><span style="background:#f0ad4e"></span>walk_car</div>
+  </div>
+</div>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// === ВСТАВЬТЕ СЮДА ВЕСЬ ВАШ МАССИВ ЗАКАЗОВ ===
+const orders = [
+  {
+    "date": "2026-12-01", "day_of_week": "Вторник", "price": 1122,
+    "order_number": "178683527", "transport": "car", "arrival_time": "13:30 - 14:00",
+    "addresses": [
+      { "sequence": 1, "station": "ЗИЛ", "distance_to_address_km": 0.58 },
+      { "sequence": 2, "station": "Менделеевская", "distance_to_address_km": 0.39 }
+    ],
+    "cargo_details": "До 5 кг. коробка с карточками"
+  },
+  {
+    "date": "2026-11-30", "day_of_week": "Понедельник", "price": 2341,
+    "order_number": "178509772", "transport": "car", "arrival_time": "11:42 - 12:27",
+    "addresses": [
+      { "sequence": 1, "station": "Дубровка", "distance_to_address_km": 0.24 },
+      { "sequence": 2, "station": "жд.пл. Снегири", "distance_to_address_km": 0.48 }
+    ],
+    "cargo_details": "До 5 кг. Стройматериалы"
+  }
+  // ... добавьте остальные заказы ...
+];
+
+// === КАРТА ===
+const map = L.map('map').setView([55.75, 37.62], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+// === ГЕОКОДИРОВАНИЕ ЧЕРЕЗ NOMINATIM ===
+const stationSet = new Set();
+orders.forEach(o => o.addresses.forEach(a => stationSet.add(a.station)));
+const stations = Array.from(stationSet);
+const coords = {};
+let done = 0;
+const progressEl = document.getElementById('progress');
+progressEl.textContent = `0/${stations.length}`;
+
+async function geocode(name) {
+  const q = encodeURIComponent(name + ', Москва, Россия');
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${q}`;
+  const res = await fetch(url, { headers: { 'Accept-Language': 'ru' } });
+  const data = await res.json();
+  if (data && data.length) {
+    return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+  }
+  return null;
+}
+
+async function loadAll() {
+  for (const name of stations) {
+    try {
+      const c = await geocode(name);
+      if (c) coords[name] = c;
+    } catch (e) { console.warn('fail', name, e); }
+    done++;
+    progressEl.textContent = `${done}/${stations.length}`;
+    // Nominatim: не более 1 запроса в секунду
+    await new Promise(r => setTimeout(r, 1100));
+  }
+  drawOrders();
+  document.getElementById('info').innerHTML =
+    `Заказов: ${orders.length} · Станций: ${stations.length}
+     <div class="legend">
+       <div><span style="background:#d9534f"></span>car</div>
+       <div><span style="background:#5cb85c"></span>walk</div>
+       <div><span style="background:#f0ad4e"></span>walk_car</div>
+     </div>`;
+}
+
+// === ОТРИСОВКА ===
+function drawOrders() {
+  const colorByTransport = { car: '#d9534f', walk: '#5cb85c', walk_car: '#f0ad4e' };
+
+  orders.forEach(order => {
+    const pts = [];
+    order.addresses.forEach(a => {
+      const c = coords[a.station];
+      if (c) pts.push(c);
+    });
+    if (!pts.length) return;
+
+    // Линия маршрута между точками заказа
+    if (pts.length > 1) {
+      L.polyline(pts, {
+        color: colorByTransport[order.transport] || '#3388ff',
+        weight: 3, opacity: 0.5, dashArray: '6 6'
+      }).addTo(map);
+    }
+
+    // Метки
+    order.addresses.forEach(a => {
+      const c = coords[a.station];
+      if (!c) return;
+      const marker = L.circleMarker(c, {
+        radius: 7,
+        color: colorByTransport[order.transport] || '#3388ff',
+        fillColor: '#fff',
+        fillOpacity: 1,
+        weight: 2
+      }).addTo(map);
+
+      const html = `
+        <div class="order-popup">
+          <b>Заказ ${order.order_number}</b><br>
+          ${order.date} (${order.day_of_week})<br>
+          <b>${order.price} ₽</b> · ${order.transport}<br>
+          Прибытие: ${order.arrival_time}<br>
+          <hr style="margin:6px 0">
+          <b>${a.sequence}. ${a.station}</b><br>
+          до адреса ${a.distance_to_address_km} км<br>
+          <i>${order.cargo_details}</i>
+        </div>`;
+      marker.bindPopup(html);
+    });
+  });
+
+  // Автоподгонка границ
+  const allPts = [];
+  orders.forEach(o => o.addresses.forEach(a => {
+    if (coords[a.station]) allPts.push(coords[a.station]);
+  }));
+  if (allPts.length) map.fitBounds(allPts, { padding: [40, 40] });
+}
+
+loadAll();
+</script>
+</body>
+</html>
