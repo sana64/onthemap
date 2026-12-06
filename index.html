@@ -1,164 +1,274 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
-  <meta charset="utf-8" />
-  <title>Заказы на карте (OpenStreetMap)</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <style>
-    html, body { height: 100%; margin: 0; }
-    #map { height: 100%; }
-    #info {
-      position: absolute; top: 10px; right: 10px; z-index: 1000;
-      background: white; padding: 8px 12px; border-radius: 6px;
-      font-family: sans-serif; font-size: 13px; max-width: 300px;
-      box-shadow: 0 1px 4px rgba(0,0,0,.3);
-    }
-    .order-popup { font-family: sans-serif; font-size: 13px; line-height: 1.45; }
-    .order-popup b { font-size: 14px; }
-    .legend { margin-top: 6px; font-size: 12px; }
-    .legend span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
-  </style>
+    <meta charset="utf-8" />
+    <title>Заказы</title>
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { font-family: sans-serif; margin: 0; padding: 20px; background: #f4f4f9; color: #333; }
+        .container { max-width: 1000px; margin: 0 auto; background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        
+        /* Вкладки */
+        .tabs { display: flex; border-bottom: 2px solid #ccc; margin-bottom: 20px; }
+        .tab-btn { padding: 10px 20px; cursor: pointer; background: none; border: none; font-size: 16px; color: #666; border-bottom: 3px solid transparent; transition: 0.2s; }
+        .tab-btn:hover { color: #000; }
+        .tab-btn.active { color: #d9534f; border-bottom-color: #d9534f; font-weight: bold; }
+        
+        /* Вкладки контента */
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        /* Таблица */
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { padding: 10px; border-bottom: 1px solid #ddd; text-align: left; }
+        th { background-color: #f8f8f8; cursor: pointer; user-select: none; position: relative; }
+        th:hover { background-color: #eaeaea; }
+        th::after { content: ' ↕'; color: #aaa; font-size: 12px; position: absolute; right: 10px; }
+        th.sort-asc::after { content: ' ↑'; color: #333; }
+        th.sort-desc::after { content: ' ↓'; color: #333; }
+        tr:hover { background-color: #fcfcfc; }
+        
+        /* Цветовые маркеры */
+        .tag { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 12px; font-weight: bold; color: #fff; }
+        .tag-car { background-color: #d9534f; }
+        .tag-walk { background-color: #5cb85c; }
+        .tag-walk_car { background-color: #f0ad4e; }
+
+        /* Карта */
+        #map { height: 600px; width: 100%; border-radius: 6px; display: none; }
+        #map-loading { text-align: center; padding: 50px; color: #777; font-size: 16px; display: none; }
+    </style>
 </head>
 <body>
-<div id="info">
-  Загрузка станций… <span id="progress">0/0</span>
-  <div class="legend">
-    <div><span style="background:#d9534f"></span>car</div>
-    <div><span style="background:#5cb85c"></span>walk</div>
-    <div><span style="background:#f0ad4e"></span>walk_car</div>
-  </div>
+
+<div class="container">
+    <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('table')">Таблица заказов</button>
+        <button class="tab-btn" onclick="switchTab('map')">Карта</button>
+    </div>
+
+    <!-- ТАБЛИЦА -->
+    <div id="tab-table" class="tab-content active">
+        <table id="orders-table">
+            <thead>
+                <tr>
+                    <th onclick="sortTable(0)">Дата</th>
+                    <th onclick="sortTable(1)">Цена</th>
+                    <th onclick="sortTable(2)">Транспорт</th>
+                    <th onclick="sortTable(3)">Время</th>
+                    <th onclick="sortTable(4)">Маршрут</th>
+                    <th onclick="sortTable(5)">Груз</th>
+                </tr>
+            </thead>
+            <tbody id="table-body">
+                <!-- Заполняется через JS -->
+            </tbody>
+        </table>
+    </div>
+
+    <!-- КАРТА -->
+    <div id="tab-map" class="tab-content">
+        <div id="map-loading">Геокодирование станций... Это может занять около 30 секунд.</div>
+        <div id="map"></div>
+    </div>
 </div>
-<div id="map"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-// === ВСТАВЬТЕ СЮДА ВЕСЬ ВАШ МАССИВ ЗАКАЗОВ ===
-const orders = [
-  {
-    "date": "2026-12-01", "day_of_week": "Вторник", "price": 1122,
-    "order_number": "178683527", "transport": "car", "arrival_time": "13:30 - 14:00",
-    "addresses": [
-      { "sequence": 1, "station": "ЗИЛ", "distance_to_address_km": 0.58 },
-      { "sequence": 2, "station": "Менделеевская", "distance_to_address_km": 0.39 }
-    ],
-    "cargo_details": "До 5 кг. коробка с карточками"
-  },
-  {
-    "date": "2026-11-30", "day_of_week": "Понедельник", "price": 2341,
-    "order_number": "178509772", "transport": "car", "arrival_time": "11:42 - 12:27",
-    "addresses": [
-      { "sequence": 1, "station": "Дубровка", "distance_to_address_km": 0.24 },
-      { "sequence": 2, "station": "жд.пл. Снегири", "distance_to_address_km": 0.48 }
-    ],
-    "cargo_details": "До 5 кг. Стройматериалы"
-  }
-  // ... добавьте остальные заказы ...
-];
+    // === ВСТАВЬТЕ СЮДА ВАШ МАССИВ ЗАКАЗОВ ===
+    // Я вставил несколько для примера, вам нужно вставить все 29.
+    const orders = [
+        {
+            "date": "2026-12-01", "day_of_week": "Вторник", "price": 1122,
+            "transport": "car", "arrival_time": "13:30 - 14:00",
+            "addresses": [ { "station": "ЗИЛ" }, { "station": "Менделеевская" } ],
+            "cargo_details": "До 5 кг. коробка с карточками"
+        },
+        {
+            "date": "2026-11-30", "day_of_week": "Понедельник", "price": 2341,
+            "transport": "car", "arrival_time": "11:42 - 12:27",
+            "addresses": [ { "station": "Дубровка" }, { "station": "жд.пл. Снегири" } ],
+            "cargo_details": "До 5 кг. Стройматериалы"
+        },
+        {
+            "date": "2026-11-29", "day_of_week": "Воскресенье", "price": 601,
+            "transport": "walk", "arrival_time": "15:44 - 18:30",
+            "addresses": [ { "station": "Крестьянская Застава" }, { "station": "Нагатинская" } ],
+            "cargo_details": "1 кг. Подарок"
+        }
+    ];
 
-// === КАРТА ===
-const map = L.map('map').setView([55.75, 37.62], 11);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '&copy; OpenStreetMap contributors'
-}).addTo(map);
+    // 1. РЕНДЕР ТАБЛИЦЫ
+    const tbody = document.getElementById('table-body');
+    
+    function renderTable(data) {
+        tbody.innerHTML = '';
+        data.forEach(order => {
+            const stations = order.addresses.map(a => a.station).join(' → ');
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${order.date}<br><small style="color:#777">${order.day_of_week}</small></td>
+                <td><b>${order.price} ₽</b></td>
+                <td><span class="tag tag-${order.transport}">${order.transport}</span></td>
+                <td>${order.arrival_time}</td>
+                <td>${stations}</td>
+                <td>${order.cargo_details}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+    renderTable(orders);
 
-// === ГЕОКОДИРОВАНИЕ ЧЕРЕЗ NOMINATIM ===
-const stationSet = new Set();
-orders.forEach(o => o.addresses.forEach(a => stationSet.add(a.station)));
-const stations = Array.from(stationSet);
-const coords = {};
-let done = 0;
-const progressEl = document.getElementById('progress');
-progressEl.textContent = `0/${stations.length}`;
+    // 2. СОРТИРОВКА
+    let sortDir = {};
+    function sortTable(colIndex) {
+        const table = document.getElementById('orders-table');
+        const ths = table.querySelectorAll('th');
+        
+        // Сброс стрелочек
+        ths.forEach((th, i) => {
+            if (i !== colIndex) th.classList.remove('sort-asc', 'sort-desc');
+        });
 
-async function geocode(name) {
-  const q = encodeURIComponent(name + ', Москва, Россия');
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${q}`;
-  const res = await fetch(url, { headers: { 'Accept-Language': 'ru' } });
-  const data = await res.json();
-  if (data && data.length) {
-    return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
-  }
-  return null;
-}
+        // Определение направления
+        sortDir[colIndex] = sortDir[colIndex] === 'asc' ? 'desc' : 'asc';
+        const isAsc = sortDir[colIndex] === 'asc';
+        
+        ths[colIndex].classList.toggle('sort-asc', isAsc);
+        ths[colIndex].classList.toggle('sort-desc', !isAsc);
 
-async function loadAll() {
-  for (const name of stations) {
-    try {
-      const c = await geocode(name);
-      if (c) coords[name] = c;
-    } catch (e) { console.warn('fail', name, e); }
-    done++;
-    progressEl.textContent = `${done}/${stations.length}`;
-    // Nominatim: не более 1 запроса в секунду
-    await new Promise(r => setTimeout(r, 1100));
-  }
-  drawOrders();
-  document.getElementById('info').innerHTML =
-    `Заказов: ${orders.length} · Станций: ${stations.length}
-     <div class="legend">
-       <div><span style="background:#d9534f"></span>car</div>
-       <div><span style="background:#5cb85c"></span>walk</div>
-       <div><span style="background:#f0ad4e"></span>walk_car</div>
-     </div>`;
-}
+        const sorted = [...orders].sort((a, b) => {
+            let valA, valB;
+            if (colIndex === 0) { valA = a.date; valB = b.date; }
+            else if (colIndex === 1) { valA = a.price; valB = b.price; }
+            else if (colIndex === 2) { valA = a.transport; valB = b.transport; }
+            else if (colIndex === 3) { valA = a.arrival_time; valB = b.arrival_time; }
+            else if (colIndex === 4) { valA = a.addresses[0].station; valB = b.addresses[0].station; }
+            else if (colIndex === 5) { valA = a.cargo_details; valB = b.cargo_details; }
 
-// === ОТРИСОВКА ===
-function drawOrders() {
-  const colorByTransport = { car: '#d9534f', walk: '#5cb85c', walk_car: '#f0ad4e' };
-
-  orders.forEach(order => {
-    const pts = [];
-    order.addresses.forEach(a => {
-      const c = coords[a.station];
-      if (c) pts.push(c);
-    });
-    if (!pts.length) return;
-
-    // Линия маршрута между точками заказа
-    if (pts.length > 1) {
-      L.polyline(pts, {
-        color: colorByTransport[order.transport] || '#3388ff',
-        weight: 3, opacity: 0.5, dashArray: '6 6'
-      }).addTo(map);
+            if (valA < valB) return isAsc ? -1 : 1;
+            if (valA > valB) return isAsc ? 1 : -1;
+            return 0;
+        });
+        renderTable(sorted);
     }
 
-    // Метки
-    order.addresses.forEach(a => {
-      const c = coords[a.station];
-      if (!c) return;
-      const marker = L.circleMarker(c, {
-        radius: 7,
-        color: colorByTransport[order.transport] || '#3388ff',
-        fillColor: '#fff',
-        fillOpacity: 1,
-        weight: 2
-      }).addTo(map);
+    // 3. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК И ЛЕНИВАЯ ЗАГРУЗКА КАРТЫ
+    let mapInitialized = false;
+    const coords = {}; // Кэш координат
 
-      const html = `
-        <div class="order-popup">
-          <b>Заказ ${order.order_number}</b><br>
-          ${order.date} (${order.day_of_week})<br>
-          <b>${order.price} ₽</b> · ${order.transport}<br>
-          Прибытие: ${order.arrival_time}<br>
-          <hr style="margin:6px 0">
-          <b>${a.sequence}. ${a.station}</b><br>
-          до адреса ${a.distance_to_address_km} км<br>
-          <i>${order.cargo_details}</i>
-        </div>`;
-      marker.bindPopup(html);
-    });
-  });
+    function switchTab(tabName) {
+        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        
+        if (tabName === 'table') {
+            document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+            document.getElementById('tab-table').classList.add('active');
+        } else {
+            document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+            document.getElementById('tab-map').classList.add('active');
+            
+            // Инициализация карты только при первом клике на вкладку
+            if (!mapInitialized) {
+                mapInitialized = true;
+                initMap();
+            }
+        }
+    }
 
-  // Автоподгонка границ
-  const allPts = [];
-  orders.forEach(o => o.addresses.forEach(a => {
-    if (coords[a.station]) allPts.push(coords[a.station]);
-  }));
-  if (allPts.length) map.fitBounds(allPts, { padding: [40, 40] });
-}
+    // 4. ЛОГИКА КАРТЫ
+    let map, markersLayer;
+    async function initMap() {
+        document.getElementById('map-loading').style.display = 'block';
+        document.getElementById('map').style.display = 'block';
 
-loadAll();
+        // Инициализация Leaflet
+        map = L.map('map').setView([55.75, 37.62], 11);
+        
+        // Используем Esri (не блокирует локальные файлы и не требует ключей)
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri'
+        }).addTo(map);
+
+        markersLayer = L.layerGroup().addTo(map);
+
+        // Сбор станций
+        const stationSet = new Set();
+        orders.forEach(o => o.addresses.forEach(a => stationSet.add(a.station)));
+        const stations = Array.from(stationSet);
+
+        // Геокодирование (задержка 1 сек, чтобы не забанили)
+        for (let i = 0; i < stations.length; i++) {
+            const name = stations[i];
+            try {
+                const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(name + ', Москва')}`);
+                const data = await res.json();
+                if (data && data.length) {
+                    coords[name] = [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+                }
+            } catch (e) {
+                console.warn('Ошибка геокодирования:', name);
+            }
+            await new Promise(r => setTimeout(r, 1000)); // Пауза 1 сек
+        }
+
+        // Отрисовка
+        document.getElementById('map-loading').style.display = 'none';
+        drawMap();
+    }
+
+    function drawMap() {
+        const colors = { car: '#d9534f', walk: '#5cb85c', walk_car: '#f0ad4e' };
+        const bounds = [];
+
+        orders.forEach(order => {
+            const pts = [];
+            order.addresses.forEach(a => {
+                if (coords[a.station]) pts.push(coords[a.station]);
+            });
+
+            if (!pts.length) return;
+
+            // Линии
+            if (pts.length > 1) {
+                L.polyline(pts, { color: colors[order.transport], weight: 3, opacity: 0.6, dashArray: '5 5' }).addTo(markersLayer);
+            }
+
+            // Точки
+            order.addresses.forEach(a => {
+                const c = coords[a.station];
+                if (!c) return;
+                bounds.push(c);
+
+                const marker = L.circleMarker(c, {
+                    radius: 6,
+                    color: colors[order.transport],
+                    fillColor: '#fff',
+                    fillOpacity: 1,
+                    weight: 2
+                }).addTo(markersLayer);
+
+                // Балун без номера заказа
+                const popupHtml = `
+                    <div style="font-family:sans-serif; font-size:13px; line-height:1.4;">
+                        <b style="font-size:14px; color:${colors[order.transport]};">${order.transport.toUpperCase()}</b> · <b>${order.price} ₽</b><br>
+                        <span style="color:#666">${order.date} (${order.day_of_week})</span><br>
+                        Время: ${order.arrival_time}<br>
+                        <hr style="margin:4px 0; border:0; border-top:1px solid #ddd;">
+                        Станция: <b>${a.station}</b><br>
+                        Груз: <i>${order.cargo_details}</i>
+                    </div>
+                `;
+                marker.bindPopup(popupHtml);
+            });
+        });
+
+        // Автомасштаб
+        if (bounds.length) {
+            map.fitBounds(bounds, { padding: [30, 30] });
+        }
+    }
 </script>
 </body>
 </html>
